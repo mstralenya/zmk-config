@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read ZMK dongle split battery levels over Linux /dev/hidraw* (Usage Page 0xFF00)."""
+"""Read ZMK dongle split battery + charging levels over Linux /dev/hidraw* (Usage Page 0xFF00)."""
 
 import argparse
 import fcntl
@@ -35,54 +35,69 @@ def find_battery_hidraw() -> str | None:
     return None
 
 
-def read_levels(dev_path: str) -> tuple[int | None, int | None]:
-    buf = bytearray([REPORT_ID, 0x00, 0x00])
+def read_status(dev_path: str) -> tuple[int | None, int | None, bool, bool]:
     with open(dev_path, "rb+", buffering=0) as f:
-        fcntl.ioctl(f, hidiocgfeature(len(buf)), buf, True)
+        try:
+            buf = bytearray([REPORT_ID, 0xFF, 0xFF, 0xFF, 0xFF])
+            n = fcntl.ioctl(f, hidiocgfeature(len(buf)), buf, True)
+        except OSError:
+            buf = bytearray([REPORT_ID, 0xFF, 0xFF])
+            n = fcntl.ioctl(f, hidiocgfeature(len(buf)), buf, True)
+
     p0 = None if buf[1] == BATTERY_UNKNOWN else buf[1]
     p1 = None if buf[2] == BATTERY_UNKNOWN else buf[2]
-    return p0, p1
+    c0 = n >= 5 and buf[3] == 1
+    c1 = n >= 5 and buf[4] == 1
+    return p0, p1, c0, c1
 
 
-def fmt(val: int | None) -> str:
-    return "?" if val is None else f"{val}%"
+def fmt(val: int | None, chg: bool = False) -> str:
+    if val is None:
+        return "?"
+    return f"{val}%+" if chg else f"{val}%"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Read ZMK dongle battery levels over hidraw")
+    parser = argparse.ArgumentParser(description="Read ZMK dongle battery & charging over hidraw")
     parser.add_argument("--swap", action="store_true", help="Swap left/right order")
-    parser.add_argument("--json", action="store_true", help="Output Waybar-compatible JSON")
+    parser.add_argument("--json", action="store_true", help="Output structured JSON")
     args = parser.parse_args()
 
     dev = find_battery_hidraw()
     if not dev:
         if args.json:
-            print(json.dumps({"text": "", "class": "disconnected"}))
+            print(json.dumps({"connected": False, "text": "", "class": "disconnected"}))
         else:
             print("ZMK battery HID interface not found", file=sys.stderr)
         return 1
 
     try:
-        left, right = read_levels(dev)
+        left, right, left_chg, right_chg = read_status(dev)
     except PermissionError:
         print(f"Permission denied opening {dev} (add a udev rule)", file=sys.stderr)
         return 1
 
     if args.swap:
         left, right = right, left
+        left_chg, right_chg = right_chg, left_chg
 
     if args.json:
         print(
             json.dumps(
                 {
-                    "text": f"L:{fmt(left)} R:{fmt(right)}",
-                    "tooltip": f"Leeloo v2 ({dev})\nLeft: {fmt(left)}\nRight: {fmt(right)}",
+                    "connected": True,
+                    "left": left,
+                    "right": right,
+                    "left_charging": left_chg,
+                    "right_charging": right_chg,
+                    "text": f"L:{fmt(left, left_chg)} R:{fmt(right, right_chg)}",
+                    "tooltip": f"Leeloo v2 ({dev})\nLeft: {fmt(left, left_chg)}\nRight: {fmt(right, right_chg)}",
                     "class": "connected",
                 }
             )
         )
     else:
-        print(f"L: {fmt(left)}  R: {fmt(right)}")
+        print(f"L: {fmt(left, left_chg)}  R: {fmt(right, right_chg)}")
     return 0
 
 

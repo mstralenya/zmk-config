@@ -18,6 +18,13 @@ if SHIELD_LL_DONGLE
         depends on ZMK_USB && ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING
 endif
 
+if SHIELD_LL_LEFT || SHIELD_LL_RIGHT
+    config ZMK_SPLIT_BATTERY_PERIPHERAL_STATUS
+        bool "Publish peripheral battery and USB charging status over custom GATT"
+        default y
+        depends on ZMK_BLE
+endif
+
 if SHIELD_LL_LEFT || SHIELD_LL_RIGHT || SHIELD_LL_DONGLE
 
     config ZMK_SPLIT
